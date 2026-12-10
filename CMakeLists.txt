@@ -198,7 +198,22 @@ endif()
 
 
 
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/include/kasync_config.h.in ${CMAKE_CURRENT_SOURCE_DIR}/include/kasync_config.h)
+# Generate into the build tree.  Writing include/kasync_config.h into the source
+# directory made configure rewrite a shared file: running a Windows and a Linux
+# configure in one checkout left one platform reading the other's HAVE_WRITEV and
+# the build stopped on an #error in kselectable.c.  Prepended for the same reason
+# as in the parent repo: "kasync_config.h" is a quoted include and kfeature.h lives
+# next to the stale copy, which would otherwise win.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/kasync_config.h")
+	message(WARNING
+		"${CMAKE_CURRENT_SOURCE_DIR}/include/kasync_config.h is a leftover generated "
+		"header and shadows the one in the build tree. Delete it; the source of truth "
+		"is include/kasync_config.h.in.")
+endif()
+set(KASYNC_GENERATED_INCLUDE_DIR ${CMAKE_CURRENT_BINARY_DIR}/include)
+set(KASYNC_CONFIG_HEADER ${KASYNC_GENERATED_INCLUDE_DIR}/kasync_config.h)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/include/kasync_config.h.in ${KASYNC_CONFIG_HEADER})
+list(INSERT KASYNC_INCLUDE_DIR 0 ${KASYNC_GENERATED_INCLUDE_DIR})
 if (USE_CXX)
 	message(STATUS "use c++ to build kasync libs")
 	set_source_files_properties(${KASYNC_SOURCE_FILES} PROPERTIES LANGUAGE CXX)
@@ -208,6 +223,8 @@ get_directory_property(hasParent PARENT_DIRECTORY)
 message(STATUS ${KASYNC_INCLUDE_DIR})
 if(hasParent)
 	set(KASYNC_INCLUDE_DIR ${KASYNC_INCLUDE_DIR} PARENT_SCOPE)
+	set(KASYNC_CONFIG_HEADER ${KASYNC_CONFIG_HEADER} PARENT_SCOPE)
+	set(KASYNC_GENERATED_INCLUDE_DIR ${KASYNC_GENERATED_INCLUDE_DIR} PARENT_SCOPE)
 	set(KASYNC_LIBS ${KASYNC_LIBS} PARENT_SCOPE)
 	set(KASYNC_SOURCE_FILES ${KASYNC_SOURCE_FILES} PARENT_SCOPE)
 endif()
