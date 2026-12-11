@@ -311,6 +311,7 @@ bool ksocket_getaddr(const char* host, uint16_t port, int ai_family, int ai_flag
 	memset(&f, 0, sizeof(f));
 	f.ai_family = ai_family;
 	f.ai_flags = ai_flags;
+	f.ai_socktype = SOCK_STREAM;
 	int ret = getaddrinfo(host, NULL, &f, &res);
 	if (ret != 0 || res == NULL) {
 		//debug("ret=%d,res=%x,errno=%d %s\n", ret, res, errno, strerror(errno));

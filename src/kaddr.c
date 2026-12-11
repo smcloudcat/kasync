@@ -114,6 +114,9 @@ bool get_addr(const char *hostname, kgl_addr_type addr_type, struct addrinfo **r
 		f.ai_flags = 0;
 		break;
 	}
+	/* SOCK_STREAM keeps glibc from returning a STREAM/DGRAM/RAW triple for the
+	 * same address; the connect loop would otherwise dial it three times. */
+	f.ai_socktype = SOCK_STREAM;
 #ifndef KSOCKET_IPV6
 	f.ai_family = PF_INET;
 #endif

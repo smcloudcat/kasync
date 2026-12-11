@@ -444,6 +444,10 @@ int kfiber_net_getaddr(const char* hostname, kgl_addr * *addr) {
 	memset(&f, 0, sizeof(f));
 	f.ai_family = PF_UNSPEC;
 	f.ai_flags = AI_NUMERICHOST;
+	/* Without this glibc returns one entry per socket type (STREAM, DGRAM,
+	 * RAW) for a numeric address, and the caller dials the same TCP address
+	 * three times - every failed connect then costs 3x the timeout. */
+	f.ai_socktype = SOCK_STREAM;
 #ifndef KSOCKET_IPV6
 	f.ai_family = PF_INET;
 #endif
