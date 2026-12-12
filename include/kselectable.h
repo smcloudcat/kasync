@@ -98,7 +98,7 @@ INLINE void kselector_add_list(kselector* selector, kselectable* st, int list) {
 	st->base.tmo_left = st->base.tmo;
 	kassert(st->base.selector == selector);
 	if (list != KGL_LIST_READY) {
-		st->active_msec = kgl_current_msec;
+		st->active_msec = kgl_monotonic_msec();
 	}
 	kassert(list >= 0 && list < KGL_LIST_COUNT);
 	if (st->base.queue.next) {

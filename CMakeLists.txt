@@ -68,6 +68,28 @@ elseif (CMAKE_SYSTEM_NAME MATCHES "Darwin")
         set(ENABLE_LIBUCONTEXT ON)
 endif()
 
+# Socket deadlines require an elapsed-time clock. Check the actual call, not
+# merely the symbol: older POSIX systems provide clock_gettime in librt.
+# CheckCSourceCompiles and CMAKE_REQUIRED_LIBRARIES work with CMake 2.8.12.
+include(CheckCSourceCompiles)
+if (NOT CMAKE_SYSTEM_NAME MATCHES "Windows" AND NOT CMAKE_SYSTEM_NAME MATCHES "Darwin")
+    set(_KASYNC_CLOCK_TEST "#include <time.h>
+        int main(void) { struct timespec ts; return clock_gettime(CLOCK_MONOTONIC, &ts); }")
+    check_c_source_compiles("${_KASYNC_CLOCK_TEST}" KASYNC_MONOTONIC_IN_LIBC)
+    if (NOT KASYNC_MONOTONIC_IN_LIBC)
+        set(_KASYNC_SAVED_REQUIRED_LIBRARIES ${CMAKE_REQUIRED_LIBRARIES})
+        list(APPEND CMAKE_REQUIRED_LIBRARIES rt)
+        check_c_source_compiles("${_KASYNC_CLOCK_TEST}" KASYNC_MONOTONIC_IN_LIBRT)
+        set(CMAKE_REQUIRED_LIBRARIES ${_KASYNC_SAVED_REQUIRED_LIBRARIES})
+        unset(_KASYNC_SAVED_REQUIRED_LIBRARIES)
+        if (NOT KASYNC_MONOTONIC_IN_LIBRT)
+            message(FATAL_ERROR "CLOCK_MONOTONIC / clock_gettime is required for socket deadlines")
+        endif()
+        list(APPEND KASYNC_LIBS rt)
+    endif()
+    unset(_KASYNC_CLOCK_TEST)
+endif()
+
 if (ENABLE_FCONTEXT)
     unset(ENABLE_LIBUCONTEXT)
     add_subdirectory(fcontext)

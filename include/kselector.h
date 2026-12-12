@@ -134,6 +134,8 @@ KTHREAD_FUNCTION kselector_thread(void* param);
 INLINE bool kselector_is_same_thread(kselector* selector) {
 	return pthread_self() == selector->thread_id;
 }
+/* Elapsed-time clock for socket CONNECT/RW deadlines; never wall time. */
+int64_t kgl_monotonic_msec(void);
 void kselector_update_time();
 int kselector_check_timeout(kselector* selector, int event_number);
 /* Close idle (STF_IDLE) connections of this selector, oldest first: an eighth

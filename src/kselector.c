@@ -12,6 +12,82 @@
 #include "klog.h"
 #include "kmalloc.h"
 #include "kfiber.h"
+#include <stdlib.h>
+#include <stdint.h>
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
+/* floor(ticks * multiplier / divisor), without overflowing the intermediate
+ * product or depending on floating point / compiler-specific 128-bit types. */
+static int64_t kgl_clock_scale(uint64_t ticks, uint32_t multiplier, uint64_t divisor)
+{
+	const uint64_t max_msec = ((uint64_t)1 << 63) - 1;
+	uint64_t whole, fraction = 0, remainder = 0, part;
+	if (divisor == 0 || multiplier == 0) {
+		abort();
+	}
+	whole = ticks / divisor;
+	part = ticks % divisor;
+	if (whole > max_msec / multiplier) {
+		abort();
+	}
+	whole *= multiplier;
+	if (part <= (uint64_t)-1 / multiplier) {
+		fraction = part * multiplier / divisor;
+	} else for (int bit = 31; bit >= 0; --bit) {
+		fraction *= 2;
+		if (remainder >= divisor - remainder) {
+			remainder -= divisor - remainder;
+			fraction++;
+		} else {
+			remainder += remainder;
+		}
+		if ((multiplier >> bit) & 1) {
+			if (remainder >= divisor - part) {
+				remainder -= divisor - part;
+				fraction++;
+			} else {
+				remainder += part;
+			}
+		}
+	}
+	if (fraction > max_msec - whole) {
+		abort();
+	}
+	return (int64_t)(whole + fraction);
+}
+#endif
+
+int64_t kgl_monotonic_msec(void)
+{
+#ifdef _WIN32
+	/* QPC/QPF are available before Vista; do not require GetTickCount64 or
+	 * newer initialization APIs. Local values also avoid lazy-init races. */
+	LARGE_INTEGER counter, frequency;
+	if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0 ||
+		!QueryPerformanceCounter(&counter) || counter.QuadPart < 0) {
+		abort();
+	}
+	return kgl_clock_scale((uint64_t)counter.QuadPart, 1000, (uint64_t)frequency.QuadPart);
+#elif defined(__APPLE__)
+	mach_timebase_info_data_t timebase;
+	if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0) {
+		abort();
+	}
+	return kgl_clock_scale(mach_absolute_time(), timebase.numer,
+		(uint64_t)timebase.denom * 1000000);
+#else
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0 ||
+		ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L ||
+		(uint64_t)ts.tv_sec > ((((uint64_t)1 << 63) - 1) - 999) / 1000) {
+		abort();
+	}
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
 pthread_key_t kgl_selector_key;
 kselector_module kgl_selector_module = { NULL };
 volatile int64_t kgl_current_msec = 0;
@@ -116,19 +192,14 @@ void kselector_adjust_time(kselector *selector, int64_t diff_time)
 		kgl_selector_module.next(selector,NULL, next_adjust_time, param,0);
 		return;
 	}
+	/* Only block timers follow wall time. Socket CONNECT/RW deadlines are
+	 * stamped with kgl_monotonic_msec and must not move on clock changes. */
 	struct krb_node *node = selector->block_first;
 	while (node) {
 		kgl_block_queue *brq = (kgl_block_queue *)node->data;
 		kassert(brq);
 		brq->active_msec += diff_time;
 		node = rb_next(node);
-	}
-	for (int i = 0; i <= KGL_LIST_RW; i++) {
-		kgl_list *pos;
-		klist_foreach (pos, &selector->list[i]) {
-			kselectable *st = kgl_list_data(pos, kselectable, base.queue);
-			st->active_msec += diff_time;
-		}
 	}
 }
 void kselector_update_time()
@@ -195,14 +266,15 @@ int kselector_check_timeout(kselector *selector,int event_number)
 			if (selector->shutdown) {
 				selectable_shutdown(st);
 			}
-			if ((kgl_current_msec - st->active_msec) < (time_t)selector->timeout[i]) {
+			int64_t elapsed = kgl_monotonic_msec() - st->active_msec;
+			if (elapsed < (int64_t)selector->timeout[i]) {
 				break;
 			}
 			klist_remove(l);
 			memset(l, 0, sizeof(kgl_list));
 			if (st->base.tmo_left > 0) {
 				st->base.tmo_left--;
-				st->active_msec = kgl_current_msec;
+				st->active_msec = kgl_monotonic_msec();
 				klist_append(&selector->list[i], l);
 				continue;
 			}
@@ -214,7 +286,7 @@ int kselector_check_timeout(kselector *selector,int event_number)
 			if (KBIT_TEST(st->base.st_flags, STF_RTIME_OUT) && KBIT_TEST(st->base.st_flags,STF_READ)>0) {
 				//set read time out
 				klist_append(&selector->list[i], l);
-				st->active_msec = kgl_current_msec;
+				st->active_msec = kgl_monotonic_msec();
 				kassert(st->e[OP_READ].result);
 				st->e[OP_READ].result(st->data, st->e[OP_READ].arg, ST_ERR_TIME_OUT);
 				continue;
