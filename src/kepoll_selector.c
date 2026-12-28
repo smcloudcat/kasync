@@ -477,16 +477,15 @@ static int epoll_selector_select(kselector *selector,int tmo) {
 		//klog(KLOG_DEBUG,"event happened st=[%p] ev=[%d]\n",st,ev);
 #endif
 		bool error_event = KBIT_TEST(ev, EPOLLHUP | EPOLLERR) != 0;
-		if (error_event) {
+		// A client can finish sending its request and still read the response.
+		// Keep the old EOF policy for pooled connections and other users.
+		bool peer_eof = KBIT_TEST(ev, EPOLLRDHUP) != 0;
+		bool hangup = peer_eof && !KBIT_TEST(st->base.st_flags, STF_ALLOW_HALF_CLOSE);
+		if (error_event || (hangup && KBIT_TEST(ev, EPOLLIN))) {
 			KBIT_SET(st->base.st_flags, STF_ERR);
 		}
-#ifdef EPOLLRDHUP
-		if (KBIT_TEST(ev,EPOLLRDHUP|EPOLLIN)==(EPOLLRDHUP|EPOLLIN)) {
-			KBIT_SET(st->base.st_flags, STF_ERR);
-		}
-#endif
 		//write ready
-		if (error_event || KBIT_TEST(ev,EPOLLRDHUP)) {
+		if (error_event || hangup) {
 			KBIT_SET(st->base.st_flags,STF_WREADY);
 			if (KBIT_TEST(st->base.st_flags,STF_WRITE|STF_RDHUP)) {
 				kselector_add_list(selector,st,KGL_LIST_READY);
@@ -500,7 +499,7 @@ static int epoll_selector_select(kselector *selector,int tmo) {
 			}
 		}
 		//read ready
-		if (error_event || KBIT_TEST(ev,EPOLLIN|EPOLLPRI)) {
+		if (error_event || (peer_eof && !hangup) || KBIT_TEST(ev,EPOLLIN|EPOLLPRI)) {
 			KBIT_SET(st->base.st_flags,STF_RREADY);
 			if (KBIT_TEST(st->base.st_flags,STF_READ) && !in_ready_list) {
 				kselector_add_list(selector,st,KGL_LIST_READY);

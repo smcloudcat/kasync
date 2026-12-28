@@ -196,7 +196,10 @@ static kev_result iouring_listen_result(KOPAQUE data, void *arg,int got)
 	kserver_selectable *ss = (kserver_selectable *)arg;
 	kselectable *st = &ss->st;
 	if (got<0) {
-		//klog(KLOG_ERR,"iouring accept failed. error=[%d]\n",got);
+		/* An accept completion carries -errno, not the thread's errno. */
+		if (kserver_retry_accept_on_resource_error(ss, -got)) {
+			return kev_ok;
+		}
 		ksocket_init(got);
 	}
 	return st->e[OP_WRITE].result(st->data, st->e[OP_WRITE].arg,got);	

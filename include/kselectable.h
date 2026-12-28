@@ -40,6 +40,8 @@
 #define STF_AIO_FILE    (1<<15)
 /* the connection only waits for its next request: it may be closed to free a connection */
 #define STF_IDLE        (1<<16)
+/* epoll: peer EOF ends reads, but writes and error monitoring remain active. */
+#define STF_ALLOW_HALF_CLOSE (1<<17)
 
 #define STF_REVENT      (STF_READ)
 #define STF_WEVENT      (STF_WRITE|STF_RDHUP)

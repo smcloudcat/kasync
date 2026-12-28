@@ -72,10 +72,9 @@ struct kserver_selectable_s{
 #endif
 	sockaddr_i accept_addr;
 	socklen_t addr_len;
-#ifndef KGL_IOCP
+#ifndef _WIN32
 	time_t accept_error_log_sec;
-#endif
-#ifdef _WIN32
+#else
 	char *tmp_addr_buf;
 	SOCKET accept_sockfd;
 #endif
@@ -100,6 +99,9 @@ struct kserver_s {
 #endif
 };
 bool is_server_multi_selectable(kserver *server);
+#ifndef _WIN32
+bool kserver_retry_accept_on_resource_error(kserver_selectable *ss, int err);
+#endif
 DLL_PUBLIC kserver *kserver_init();
 INLINE bool is_server_supported_multi_selectable()
 {

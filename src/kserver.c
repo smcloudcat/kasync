@@ -20,7 +20,7 @@ typedef struct {
 } kserver_update_ssl_ctx_param;
 #endif
 
-#ifndef KGL_IOCP
+#ifndef _WIN32
 #define KSERVER_ACCEPT_RETRY_MSEC 100
 /* idle connections closed at once when out of descriptors (as nginx does) */
 #define KSERVER_IDLE_CLOSE_COUNT 32
@@ -28,6 +28,7 @@ static kev_result kserver_accept_retry(KOPAQUE data, void *arg, int got)
 {
 	kserver_selectable *ss = (kserver_selectable *)arg;
 	if (KBIT_TEST(ss->server->flags, KGL_SERVER_START) && !ss->st.base.selector->shutdown &&
+		!KBIT_TEST(ss->st.base.st_flags, STF_ERR) &&
 		kgl_selector_module.accept(ss, ss->st.e[OP_WRITE].arg)) {
 		return kev_ok;
 	}
@@ -35,6 +36,27 @@ static kev_result kserver_accept_retry(KOPAQUE data, void *arg, int got)
 	kselector_remove_list(ss->st.base.selector, &ss->st);
 	return ss->st.e[OP_WRITE].result(ss, ss->st.e[OP_WRITE].arg, -1);
 }
+bool kserver_retry_accept_on_resource_error(kserver_selectable *ss, int err)
+{
+	if (err != EMFILE && err != ENFILE && err != ENOBUFS && err != ENOMEM) {
+		return false;
+	}
+	kselector *selector = ss->st.base.selector;
+	if (!KBIT_TEST(ss->server->flags, KGL_SERVER_START) || selector->shutdown ||
+		KBIT_TEST(ss->st.base.st_flags, STF_ERR)) {
+		return false;
+	}
+	/* Idle reads must complete before their descriptors can be reused. */
+	int closed = (err == EMFILE || err == ENFILE) ? kselector_manager_close_idle(KSERVER_IDLE_CLOSE_COUNT) : 0;
+	if (ss->accept_error_log_sec != kgl_current_sec) {
+		ss->accept_error_log_sec = kgl_current_sec;
+		klog(KLOG_ERR, "accept failed errno=%d %s, closed %d idle connections, retry after %dms\n", err, strerror(err), closed, KSERVER_ACCEPT_RETRY_MSEC);
+	}
+	return kselector_add_timer(selector, kserver_accept_retry, ss, KSERVER_ACCEPT_RETRY_MSEC, ss->st.data) == 0;
+}
+#endif
+
+#ifndef KGL_IOCP
 kev_result kselector_event_accept(KOPAQUE data, void *arg,int got)
 {
 	kserver_selectable *ss = (kserver_selectable *)arg;
@@ -62,17 +84,9 @@ kev_result kselector_event_accept(KOPAQUE data, void *arg,int got)
 			if (kgl_selector_module.accept(ss, ss->st.e[OP_WRITE].arg)) {
 				return kev_ok;
 			}
-		} else if (err == EMFILE || err == ENFILE || err == ENOBUFS || err == ENOMEM) {
+		} else if (kserver_retry_accept_on_resource_error(ss, err)) {
 			/* keep STF_RREADY: backlog connections will not trigger a new edge event. */
-			/* idle keep-alive connections give back their descriptors before the retry */
-			int closed = (err == EMFILE || err == ENFILE) ? kselector_manager_close_idle(KSERVER_IDLE_CLOSE_COUNT) : 0;
-			if (ss->accept_error_log_sec != kgl_current_sec) {
-				ss->accept_error_log_sec = kgl_current_sec;
-				klog(KLOG_ERR, "accept failed errno=%d %s, closed %d idle connections, retry after %dms\n", err, strerror(err), closed, KSERVER_ACCEPT_RETRY_MSEC);
-			}
-			if (kselector_add_timer(ss->st.base.selector, kserver_accept_retry, ss, KSERVER_ACCEPT_RETRY_MSEC, data) == 0) {
-				return kev_ok;
-			}
+			return kev_ok;
 		}
 	}
 	return ss->st.e[OP_WRITE].result(data, ss->st.e[OP_WRITE].arg, -1);
